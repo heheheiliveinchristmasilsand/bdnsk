@@ -1,0 +1,539 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>부등식 감옥</title>
+<style>
+* { box-sizing:border-box; }
+body {
+  margin:0; padding:20px;
+  font-family:Arial,"Malgun Gothic",sans-serif;
+  background:#eef2f7; color:#263247;
+}
+.container { max-width:1000px; margin:auto; }
+h1 { text-align:center; color:#263b63; }
+h2 { font-size:19px; }
+.panel {
+  background:white; padding:20px;
+  border-radius:16px; margin:15px 0;
+  box-shadow:0 3px 12px #00000010;
+}
+button, select {
+  padding:10px 15px; border:0;
+  border-radius:9px; cursor:pointer;
+  font-size:15px; margin:4px;
+}
+button { background:#344f80; color:white; }
+button:disabled { opacity:.35; cursor:not-allowed; }
+button:hover:not(:disabled) { opacity:.8; }
+.primary { background:#287c64; }
+.danger { background:#c64b4b; }
+.hidden { display:none; }
+.center { text-align:center; }
+
+#playerCount {
+  font-size:20px; padding:10px;
+}
+.players {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+  gap:12px;
+}
+.player {
+  padding:14px; border:2px solid #e1e6ee;
+  border-radius:12px;
+}
+.player.active { border:3px solid #3887db; }
+.player.dead { opacity:.4; background:#eee; }
+.numberline {
+  display:flex; align-items:center;
+  justify-content:center; flex-wrap:wrap;
+  gap:3px; margin:15px 0;
+}
+.cell {
+  width:26px; height:40px;
+  border:1px solid #cbd3df;
+  border-radius:5px;
+  display:flex; align-items:center;
+  justify-content:center;
+  font-size:11px; position:relative;
+  background:white;
+}
+.cell.safe { background:#d9f1e4; }
+.cell.current {
+  background:#ffd66b; border:2px solid #c18a00;
+  font-weight:bold;
+}
+.cell.deadzone { background:#f0dede; color:#aaa; }
+.cell .piece {
+  position:absolute; top:-15px;
+  font-size:16px;
+}
+.cards {
+  display:flex; flex-wrap:wrap;
+  gap:10px; margin:12px 0;
+}
+.card {
+  min-width:85px; min-height:65px;
+  border-radius:18px; border:3px solid transparent;
+  display:flex; align-items:center;
+  justify-content:center; flex-direction:column;
+  color:#25344b; font-weight:bold;
+  cursor:pointer; padding:8px;
+  box-shadow:0 2px 5px #0002;
+}
+.card.relation { background:#bce8c9; }
+.card.variable { background:#b9dcff; }
+.card.constant {
+  background:#fff; border-color:#d4d9e1;
+}
+.card.selected {
+  border:3px solid #ed8c25;
+  transform:translateY(-5px);
+}
+.card small { font-size:10px; font-weight:normal; }
+#equation {
+  font-size:25px; font-weight:bold;
+  text-align:center; padding:15px;
+  color:#287c64;
+}
+.move-option {
+  background:#e5f1ff; color:#214b7d;
+  border:2px solid #83acd8;
+  min-width:45px;
+}
+.status { color:#65738a; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>🔒 부등식 감옥</h1>
+<p class="center">부등식으로 상대의 안전지대를 좁혀라!</p>
+
+<!-- 시작 화면 -->
+<div id="start" class="panel center">
+  <h2>게임 인원 선택</h2>
+  <select id="playerCount">
+    <option value="2">2명</option>
+    <option value="3">3명</option>
+    <option value="4">4명</option>
+  </select>
+  <br><br>
+  <button class="primary" onclick="startGame()">게임 시작!</button>
+  <p class="status">각 플레이어는 0에서 시작합니다.</p>
+</div>
+
+<div id="game" class="hidden">
+
+  <div class="panel">
+    <h2>📢 게임 상황</h2>
+    <div id="turnInfo"></div>
+    <div id="players" class="players"></div>
+  </div>
+
+  <div class="panel">
+    <h2>🃏 공개된 카드</h2>
+    <p class="status">
+      모든 플레이어의 카드는 공개됩니다.
+      초록색은 부등호, 파란색은 x항, 흰색은 상수항입니다.
+    </p>
+    <div id="handArea"></div>
+  </div>
+
+  <div id="attackPanel" class="panel">
+    <h2>⚔️ 공격하기</h2>
+    <p>공격할 상대를 선택하세요.</p>
+    <select id="target"></select>
+    <p>자신의 카드 중 서로 다른 종류 3장을 선택하세요.</p>
+    <div id="equation">부등식을 만들어 보세요!</div>
+    <button class="primary" onclick="attack()">부등식 공격!</button>
+  </div>
+
+  <div id="movePanel" class="panel hidden">
+    <h2>🚶 방어 및 이동</h2>
+    <p id="moveInfo"></p>
+    <p>남은 안전지대 중 최대 7칸 이동할 수 있는 곳을 선택하세요.</p>
+    <div id="moveOptions" class="center"></div>
+  </div>
+
+  <div class="panel center">
+    <p id="message">게임을 시작하세요!</p>
+  </div>
+</div>
+</div>
+
+<script>
+let players = [];
+let current = 0;
+let selected = [];
+let pending = null;
+let gameOver = false;
+
+// 카드 덱: 종류별로 관리
+let piles = {};
+let discards = {};
+
+function shuffle(a) {
+  for(let i=a.length-1;i>0;i--) {
+    let j=Math.floor(Math.random()*(i+1));
+    [a[i],a[j]]=[a[j],a[i]];
+  }
+  return a;
+}
+
+function makeCard(type,value) {
+  return {type,value,id:Math.random()};
+}
+
+function initDeck() {
+  piles = {relation:[],variable:[],constant:[]};
+  discards = {relation:[],variable:[],constant:[]};
+
+  // >0, >=0 각각 15장
+  for(let i=0;i<15;i++) {
+    piles.relation.push(makeCard("relation",">"));
+    piles.relation.push(makeCard("relation",">="));
+  }
+
+  // +kx, -kx : k=1~15, 각각 3장
+  for(let k=1;k<=15;k++) {
+    for(let i=0;i<3;i++) {
+      piles.variable.push(makeCard("variable",k));
+      piles.variable.push(makeCard("variable",-k));
+    }
+  }
+
+  // +m, -m : m=0~15, 각각 3장
+  for(let m=0;m<=15;m++) {
+    for(let i=0;i<3;i++) {
+      piles.constant.push(makeCard("constant",m));
+      piles.constant.push(makeCard("constant",-m));
+    }
+  }
+
+  for(let key in piles) shuffle(piles[key]);
+}
+
+function draw(type) {
+  if(piles[type].length===0) {
+    piles[type]=shuffle(discards[type]);
+    discards[type]=[];
+  }
+  if(piles[type].length===0) return null;
+  return piles[type].pop();
+}
+
+function drawInitial() {
+  return [
+    draw("relation"),draw("relation"),
+    draw("variable"),draw("variable"),
+    draw("constant"),draw("constant")
+  ].filter(Boolean);
+}
+
+function refill(player) {
+  player.hand.push(
+    draw("relation"),
+    draw("variable"),
+    draw("constant")
+  );
+  player.hand=player.hand.filter(Boolean);
+}
+
+function startGame() {
+  initDeck();
+  let count=Number(document.getElementById("playerCount").value);
+
+  players=[];
+  for(let i=0;i<count;i++) {
+    players.push({
+      name:"플레이어 "+(i+1),
+      position:0,
+      safe:Array.from({length:31},(_,n)=>n-15),
+      hand:drawInitial(),
+      alive:true
+    });
+  }
+
+  current=0;
+  selected=[];
+  pending=null;
+  gameOver=false;
+
+  document.getElementById("start").classList.add("hidden");
+  document.getElementById("game").classList.remove("hidden");
+  document.getElementById("message").textContent="게임 시작!";
+  render();
+}
+
+function cardText(c) {
+  if(c.type==="relation") return c.value===">"?"> 0": "≥ 0";
+  if(c.type==="variable") {
+    return (c.value>0?"+":"")+c.value+"x";
+  }
+  return (c.value>0?"+":"")+c.value;
+}
+
+function cardLabel(type) {
+  return {
+    relation:"부등호",
+    variable:"x항",
+    constant:"상수항"
+  }[type];
+}
+
+function render() {
+  if(gameOver) return;
+
+  let active=players[current];
+  document.getElementById("turnInfo").innerHTML=
+    "<h2>현재 차례: "+active.name+"</h2>";
+
+  // 플레이어 상태 및 수직선
+  let html="";
+  players.forEach((p,i)=>{
+    html+=`<div class="player
+      ${i===current?"active":""}
+      ${!p.alive?"dead":""}">
+      <b>${p.name}</b>
+      <p>현재 위치: ${p.position}</p>
+      <p>안전지대: ${p.safe.length}칸</p>
+      <div class="numberline">`;
+
+    for(let x=-15;x<=15;x++) {
+      let safe=p.safe.includes(x);
+      let pos=p.position===x;
+      html+=`<div class="cell
+        ${safe?"safe":"deadzone"}
+        ${pos?"current":""}">
+        ${pos?'<span class="piece">📍</span>':""}
+        ${x}
+      </div>`;
+    }
+    html+="</div></div>";
+  });
+  document.getElementById("players").innerHTML=html;
+
+  // 카드 공개
+  html="";
+  players.forEach((p,i)=>{
+    html+=`<h3>${p.name}의 카드 ${i===current?"(선택 가능)":""}</h3>`;
+    html+='<div class="cards">';
+    p.hand.forEach(c=>{
+      let idx=selected.findIndex(s=>s.id===c.id);
+      html+=`<div class="card ${c.type}
+        ${idx>=0?"selected":""}"
+        ${i===current?'onclick="toggleCard('+c.id+')"':""}>
+        ${cardText(c)}
+        <small>${cardLabel(c.type)}</small>
+      </div>`;
+    });
+    html+="</div>";
+  });
+  document.getElementById("handArea").innerHTML=html;
+
+  // 공격 대상
+  let targets=players.map((p,i)=>({p,i}))
+    .filter(o=>o.i!==current && o.p.alive);
+
+  document.getElementById("target").innerHTML=
+    targets.map(o=>`<option value="${o.i}">${o.p.name}</option>`).join("");
+
+  updateEquation();
+  document.getElementById("attackPanel").classList.remove("hidden");
+  document.getElementById("movePanel").classList.add("hidden");
+}
+
+function toggleCard(id) {
+  if(gameOver || pending) return;
+  let card=players[current].hand.find(c=>c.id===id);
+  if(!card) return;
+
+  let idx=selected.findIndex(c=>c.id===id);
+  if(idx>=0) {
+    selected.splice(idx,1);
+  } else {
+    if(selected.some(c=>c.type===card.type)) {
+      document.getElementById("message").textContent=
+        "서로 다른 종류의 카드 3장을 선택해야 합니다!";
+      return;
+    }
+    if(selected.length>=3) return;
+    selected.push(card);
+  }
+  render();
+}
+
+function updateEquation() {
+  let rel=selected.find(c=>c.type==="relation");
+  let v=selected.find(c=>c.type==="variable");
+  let c=selected.find(c=>c.type==="constant");
+
+  let out="부등식을 만들어 보세요!";
+  if(rel && v && c) {
+    out=(v.value===1?"x":v.value===-1?"-x":v.value+"x")
+      +(c.value>0?" + "+c.value:c.value<0?" - "+Math.abs(c.value):"")
+      +" "+rel.value+" 0";
+  }
+  document.getElementById("equation").textContent=out;
+}
+
+// 부등식이 참인 정수 구하기
+function check(a,b,relation,x) {
+  let value=a*x+b;
+  return relation===">"?value>0:value>=0;
+}
+
+function attack() {
+  if(gameOver || pending) return;
+
+  if(selected.length!==3) {
+    alert("카드를 서로 다른 종류로 3장 선택하세요!");
+    return;
+  }
+
+  let rel=selected.find(c=>c.type==="relation");
+  let v=selected.find(c=>c.type==="variable");
+  let c=selected.find(c=>c.type==="constant");
+
+  if(!rel || !v || !c) {
+    alert("부등호, x항, 상수항을 하나씩 선택하세요.");
+    return;
+  }
+
+  let targetIndex=Number(document.getElementById("target").value);
+  let target=players[targetIndex];
+
+  if(!target || !target.alive) return;
+
+  // 기존 안전지대와 새 부등식의 해의 교집합
+  let newSafe=target.safe.filter(x=>
+    check(v.value,c.value,rel.value,x)
+  );
+
+  let expression=document.getElementById("equation").textContent;
+
+  // 공격에 사용한 카드 버리기
+  selected.forEach(card=>{
+    let idx=players[current].hand.findIndex(c=>c.id===card.id);
+    if(idx>=0) {
+      players[current].hand.splice(idx,1);
+      discards[card.type].push(card);
+    }
+  });
+
+  selected=[];
+  target.safe=newSafe;
+
+  if(newSafe.length===0) {
+    target.alive=false;
+    finish(players[current].name+" 승리! "+target.name+
+      "의 안전지대가 사라졌습니다.");
+    return;
+  }
+
+  // 7칸 이내 이동 가능 여부
+  let reachable=newSafe.filter(x=>
+    Math.abs(x-target.position)<=7
+  );
+
+  if(reachable.length===0) {
+    target.alive=false;
+    finish(players[current].name+" 승리! "+target.name+
+      "은(는) 더 이상 이동할 수 없습니다.");
+    return;
+  }
+
+  pending={
+    target:targetIndex,
+    attacker:current
+  };
+
+  document.getElementById("attackPanel").classList.add("hidden");
+  document.getElementById("movePanel").classList.remove("hidden");
+
+  document.getElementById("moveInfo").innerHTML=
+    `<b>${players[current].name}</b>의 공격!
+    <br>${target.name}의 안전지대가 줄어들었습니다.
+    <br>적용된 부등식: <b>${expression}</b>
+    <br>현재 위치: ${target.position}`;
+
+  let options="";
+  reachable.forEach(x=>{
+    options+=`<button class="move-option"
+      onclick="moveTo(${x})">${x}</button>`;
+  });
+
+  document.getElementById("moveOptions").innerHTML=options;
+  renderPlayersOnly();
+}
+
+function renderPlayersOnly() {
+  // 이동 단계에서 줄어든 안전지대 표시
+  let html="";
+  players.forEach((p,i)=>{
+    html+=`<div class="player ${!p.alive?"dead":""}">
+      <b>${p.name}</b>
+      <p>현재 위치: ${p.position}</p>
+      <p>안전지대: ${p.safe.length}칸</p>
+      <div class="numberline">`;
+    for(let x=-15;x<=15;x++) {
+      let safe=p.safe.includes(x);
+      html+=`<div class="cell ${safe?"safe":"deadzone"}
+        ${p.position===x?"current":""}">
+        ${p.position===x?"📍":""}${x}
+      </div>`;
+    }
+    html+="</div></div>";
+  });
+  document.getElementById("players").innerHTML=html;
+}
+
+function moveTo(x) {
+  if(!pending) return;
+
+  let target=players[pending.target];
+  if(!target.safe.includes(x) ||
+     Math.abs(x-target.position)>7) return;
+
+  target.position=x;
+
+  let attacker=pending.attacker;
+  pending=null;
+
+  // 공격자의 카드 3장 보충
+  refill(players[attacker]);
+
+  // 다음 생존 플레이어 차례
+  let next=current;
+  for(let i=0;i<players.length;i++) {
+    next=(next+1)%players.length;
+    if(players[next].alive) break;
+  }
+
+  current=next;
+
+  if(players.filter(p=>p.alive).length===1) {
+    finish(players.find(p=>p.alive).name+" 최종 승리!");
+    return;
+  }
+
+  document.getElementById("message").textContent=
+    target.name+" 이동 완료! 다음 차례로 넘어갑니다.";
+  render();
+}
+
+function finish(message) {
+  gameOver=true;
+  document.getElementById("attackPanel").classList.add("hidden");
+  document.getElementById("movePanel").classList.add("hidden");
+  document.getElementById("message").innerHTML=
+    "<h2>🏆 게임 종료!</h2><h2>"+message+"</h2>"+
+    '<button class="primary" onclick="location.reload()">다시 시작하기</button>';
+}
+</script>
+</body>
+</html>
